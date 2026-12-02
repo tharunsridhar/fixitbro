@@ -17,6 +17,8 @@ export const config = {
   slotStepMinutes: 30,
   bookingHorizonDays: 90,
   authRateMax: Number(env.AUTH_RATE_MAX ?? 20),
+  // Number of reverse proxies in front of the app. 0 means none: X-Forwarded-For is ignored.
+  trustProxy: num(env.TRUST_PROXY, 0),
   // Free-tier protection (see README, "Free hosting limits")
   maxUsers: num(env.MAX_USERS, 300),
   maxBookings: num(env.MAX_BOOKINGS, 2000),

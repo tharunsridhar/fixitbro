@@ -37,3 +37,5 @@ services:
         value: "60000"
       - key: API_RATE_MAX
         value: "240"
+      - key: TRUST_PROXY
+        value: "1"

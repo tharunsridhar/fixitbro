@@ -107,6 +107,38 @@ describe("authentication", () => {
     expect(codes).toEqual([401, 401, 401, 429, 429]);
   });
 
+  it("does not let a client dodge the login limit by sending X-Forwarded-For when there is no proxy", async () => {
+    const limited = createApp({ authRateMax: 3 });
+    const codes: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      codes.push(
+        (
+          await request(limited)
+            .post("/api/auth/login")
+            .set("X-Forwarded-For", `10.0.0.${i + 1}`)
+            .send({ email: "x@example.com", password: "nope" })
+        ).status,
+      );
+    }
+    expect(codes).toEqual([401, 401, 401, 429, 429]);
+  });
+
+  it("reads the client address from X-Forwarded-For only when a proxy hop is configured", async () => {
+    const behindProxy = createApp({ authRateMax: 3, trustProxy: 1 });
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      codes.push(
+        (
+          await request(behindProxy)
+            .post("/api/auth/login")
+            .set("X-Forwarded-For", `10.0.1.${i + 1}`)
+            .send({ email: "x@example.com", password: "nope" })
+        ).status,
+      );
+    }
+    expect(codes).toEqual([401, 401, 401, 401]);
+  });
+
   it("returns a consistent error shape with a request id and no stack traces", async () => {
     const res = await request(app).get("/api/does-not-exist");
     expect(res.status).toBe(404);

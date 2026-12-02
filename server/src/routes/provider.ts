@@ -6,6 +6,7 @@ import { badRequest, notFound } from "../lib/errors.js";
 import { intParam, parse, wrap } from "../lib/http.js";
 import { isValidDate, isValidTimezone } from "../lib/slots.js";
 import { me, requireAuth, requireRole } from "../middleware/auth.js";
+import { lockProviderSchedule } from "../services/bookingService.js";
 import { assertCapacity } from "../services/demoGuard.js";
 
 async function profileOf(userId: number) {
@@ -178,10 +179,11 @@ export function providerRouter() {
         }
       }
       const p = await profileOf(me(req).id);
-      await prisma.$transaction([
-        prisma.availabilityRule.deleteMany({ where: { providerId: p.id } }),
-        prisma.availabilityRule.createMany({ data: body.rules.map((x) => ({ ...x, providerId: p.id })) }),
-      ]);
+      await prisma.$transaction(async (tx) => {
+        await lockProviderSchedule(tx, p.id);
+        await tx.availabilityRule.deleteMany({ where: { providerId: p.id } });
+        await tx.availabilityRule.createMany({ data: body.rules.map((x) => ({ ...x, providerId: p.id })) });
+      });
       res.json({ conflicts: await scheduleConflicts(p.id) });
     }),
   );
@@ -204,10 +206,13 @@ export function providerRouter() {
       if (body.startMin != null && body.endMin! <= body.startMin)
         throw badRequest("End time must be after start time");
       const p = await profileOf(me(req).id);
-      const exception = await prisma.availabilityException.upsert({
-        where: { providerId_date: { providerId: p.id, date: body.date } },
-        create: { ...body, providerId: p.id },
-        update: body,
+      const exception = await prisma.$transaction(async (tx) => {
+        await lockProviderSchedule(tx, p.id);
+        return tx.availabilityException.upsert({
+          where: { providerId_date: { providerId: p.id, date: body.date } },
+          create: { ...body, providerId: p.id },
+          update: body,
+        });
       });
       res.status(201).json({ exception, conflicts: await scheduleConflicts(p.id) });
     }),
@@ -217,8 +222,9 @@ export function providerRouter() {
     "/exceptions/:id",
     wrap(async (req, res) => {
       const p = await profileOf(me(req).id);
-      const out = await prisma.availabilityException.deleteMany({
-        where: { id: intParam(req), providerId: p.id },
+      const out = await prisma.$transaction(async (tx) => {
+        await lockProviderSchedule(tx, p.id);
+        return tx.availabilityException.deleteMany({ where: { id: intParam(req), providerId: p.id } });
       });
       if (out.count === 0) throw notFound("Exception not found");
       res.status(204).end();

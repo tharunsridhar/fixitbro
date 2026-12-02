@@ -56,7 +56,7 @@ Password for all of them is `Password123!`
 ```bash
 npm test
 ```
-- 100 tests across 13 files, run in CI on every push with lint and typecheck.
+- 105 tests across 14 files, run in CI on every push with lint and typecheck.
 - Coverage is about 93% of statements and 96% of lines (`npm run test:coverage`). CI fails if it drops below a floor.
 - Uses a separate `fixitbro_test` database and wipes it each run, so never point it at real data.
 - What the tests cover:

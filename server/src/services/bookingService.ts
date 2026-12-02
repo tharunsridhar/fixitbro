@@ -48,24 +48,35 @@ export async function availableSlots(serviceId: number, date: string) {
   return { service, timezone: service.provider.timezone, slots: await slotsFor(service, date) };
 }
 
-/** Free slots for an already loaded service, so createBooking does not fetch it a second time. */
-async function slotsFor(service: ServiceWithProvider, date: string) {
+/**
+ * Free slots for an already loaded service, so createBooking does not fetch it a second time.
+ * `db` lets the caller run the reads inside a transaction. `withBookings: false` leaves existing
+ * bookings out, so only the provider's own schedule decides (the exclusion constraint handles overlaps).
+ */
+async function slotsFor(
+  service: ServiceWithProvider,
+  date: string,
+  db: Pick<Db, "availabilityRule" | "availabilityException" | "booking"> = prisma,
+  withBookings = true,
+) {
   const tz = service.provider.timezone;
   const dayStart = DateTime.fromISO(date, { zone: tz }).startOf("day");
   const [rules, exception, busy] = await Promise.all([
-    prisma.availabilityRule.findMany({ where: { providerId: service.providerId } }),
-    prisma.availabilityException.findUnique({
+    db.availabilityRule.findMany({ where: { providerId: service.providerId } }),
+    db.availabilityException.findUnique({
       where: { providerId_date: { providerId: service.providerId, date } },
     }),
-    prisma.booking.findMany({
-      where: {
-        providerId: service.providerId,
-        status: { in: BLOCKING },
-        startAt: { lt: dayStart.plus({ days: 2 }).toJSDate() },
-        endAt: { gt: dayStart.minus({ days: 1 }).toJSDate() },
-      },
-      select: { startAt: true, endAt: true },
-    }),
+    withBookings
+      ? db.booking.findMany({
+          where: {
+            providerId: service.providerId,
+            status: { in: BLOCKING },
+            startAt: { lt: dayStart.plus({ days: 2 }).toJSDate() },
+            endAt: { gt: dayStart.minus({ days: 1 }).toJSDate() },
+          },
+          select: { startAt: true, endAt: true },
+        })
+      : Promise.resolve([] as { startAt: Date; endAt: Date }[]),
   ]);
   return computeSlots({
     date,
@@ -80,6 +91,14 @@ async function slotsFor(service: ServiceWithProvider, date: string) {
 }
 
 const BOOKING_LOCK_NS = 7001;
+
+/**
+ * Takes the per-provider lock for the rest of the transaction. Bookings and changes to the
+ * provider's schedule both take it, so a booking never slips in next to a day off that is being added.
+ */
+export async function lockProviderSchedule(tx: Db, providerId: number) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BOOKING_LOCK_NS}::int, ${providerId}::int)`;
+}
 
 function isDeadlock(e: unknown) {
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034") return true;
@@ -174,7 +193,13 @@ async function createBookingNow(args: CreateBookingArgs): Promise<{ booking: Boo
         // Queue bookings per provider. Without this, racing inserts on the exclusion constraint
         // resolve through PostgreSQL deadlock detection (about a second each), which is slow and
         // can outlast the transaction timeout. The constraint below stays as the safety net.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BOOKING_LOCK_NS}::int, ${svc.providerId}::int)`;
+        await lockProviderSchedule(tx, svc.providerId);
+        // The slot list above was read before this lock. Read the provider's schedule again now,
+        // so a day off or new hours committed in between are respected.
+        const stillOpen = await slotsFor(svc, date, tx, false);
+        if (!stillOpen.some((s) => s.getTime() === args.startAt.getTime())) {
+          throw conflict("That time slot is not available", "SLOT_UNAVAILABLE");
+        }
         const b = await tx.booking.create({
           data: {
             customerId,

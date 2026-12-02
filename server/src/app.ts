@@ -26,9 +26,9 @@ export const logger = pino({
   redact: ["req.headers.cookie", "req.headers.authorization", "res.headers['set-cookie']", "password"],
 });
 
-export function createApp(opts: { authRateMax?: number } = {}) {
+export function createApp(opts: { authRateMax?: number; trustProxy?: number } = {}) {
   const app = express();
-  app.set("trust proxy", 1);
+  app.set("trust proxy", opts.trustProxy ?? config.trustProxy);
 
   app.use(
     pinoHttp({
