@@ -108,4 +108,8 @@ Set `JWT_SECRET` first. The app runs on http://localhost:4000. Add demo data wit
 - Prices are in rupees. Times are stored in UTC and shown in the provider's timezone.
 - Notifications are in-app only. There are no payments or emails.
 
+## Authorship
+
+Some commits were pushed from my second GitHub account, try2mastercode. All of the work is mine.
+
 <!-- last updated: 2026-11-11 -->
